@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Build & PWA dev artifacts
+dist/
+dev-dist/
+
+# Vercel CLI
+.vercel/
+
+# Environment / local overrides
+.env
+.env.local
+.env.*.local
+
+# OS / Editor
+.DS_Store
+Thumbs.db

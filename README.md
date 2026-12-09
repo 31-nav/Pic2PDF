@@ -46,6 +46,21 @@ npm run preview
 
 > **Note:** Service workers and PWA installation require HTTPS in production (or `localhost` during local development).
 
+## Deploying to Vercel
+
+This project includes a [vercel.json](vercel.json) configured for Vite and PWA caching headers (`/sw.js` and `/manifest.webmanifest` revalidate immediately, while hashed `/assets/*` are cached long-term).
+
+### Option A: GitHub + Vercel Dashboard (Recommended)
+1. Push this repository to GitHub (`.gitignore` excludes `node_modules/`, `dist/`, and `dev-dist/`).
+2. In Vercel, click **Add New → Project**, import the repository, and keep the auto-detected **Vite** settings (`npm run build` → `dist`).
+3. Click **Deploy**.
+
+### Option B: Vercel CLI
+```bash
+npm i -g vercel
+vercel --prod
+```
+
 ## Supported File Types
 
 - **JPEG / JPG** (`image/jpeg`)
