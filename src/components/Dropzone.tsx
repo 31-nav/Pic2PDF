@@ -10,12 +10,18 @@ interface DropzoneProps {
 
 export function Dropzone({ hasItems, disabled = false, onFilesSelected }: DropzoneProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const filesInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef<number>(0);
   const [isDragActive, setIsDragActive] = useState(false);
 
   const openPicker = () => {
     if (disabled) return;
     inputRef.current?.click();
+  };
+
+  const openFilesPicker = () => {
+    if (disabled) return;
+    filesInputRef.current?.click();
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -85,7 +91,17 @@ export function Dropzone({ hasItems, disabled = false, onFilesSelected }: Dropzo
         multiple
         accept="image/*"
         className="sr-only"
-        aria-label="Choose images from your gallery or files"
+        aria-label="Choose images from your gallery"
+        onChange={handleFileChange}
+        disabled={disabled}
+      />
+
+      <input
+        ref={filesInputRef}
+        type="file"
+        multiple
+        className="sr-only"
+        aria-label="Browse image files from folders"
         onChange={handleFileChange}
         disabled={disabled}
       />
@@ -110,26 +126,50 @@ export function Dropzone({ hasItems, disabled = false, onFilesSelected }: Dropzo
               <IconPlus className="icon-sm" />
               <span>Select Images</span>
             </button>
+            <button
+              type="button"
+              className="btn btn--secondary btn--lg"
+              onClick={openFilesPicker}
+              disabled={disabled}
+              title="Useful on Android to select more than 100 images at once from folders"
+            >
+              <span>Browse Files</span>
+            </button>
           </div>
           <p className="dropzone__hint">
-            Supports JPEG, PNG, and WebP. Drag &amp; drop supported on desktop.
+            Supports JPEG, PNG, and WebP. If your phone&rsquo;s gallery limits one pick to 100
+            photos, use <strong>Browse Files</strong> or tap <strong>Add Images</strong> again
+            to append more.
           </p>
         </div>
       ) : (
         <div className="dropzone__compact-inner">
           <div className="dropzone__compact-text">
             <strong>Add more images</strong>
-            <span>New photos are appended to the end of your queue in picker order.</span>
+            <span>
+              Appends in picker order (no app limit — add 100+ at a time in batches or via
+              Browse Files).
+            </span>
           </div>
-          <button
-            type="button"
-            className="btn btn--secondary"
-            onClick={openPicker}
-            disabled={disabled}
-          >
-            <IconPlus className="icon-sm" />
-            <span>Add Images</span>
-          </button>
+          <div className="dropzone__compact-actions">
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={openFilesPicker}
+              disabled={disabled}
+            >
+              <span>Browse Files</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={openPicker}
+              disabled={disabled}
+            >
+              <IconPlus className="icon-sm" />
+              <span>Add Images</span>
+            </button>
+          </div>
         </div>
       )}
     </div>
