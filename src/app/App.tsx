@@ -4,8 +4,11 @@ import {
   IconAlert,
   IconDownload,
   IconFilePdf,
+  IconMonitor,
+  IconMoon,
   IconOffline,
   IconShield,
+  IconSun,
   IconX,
 } from '../components/Icons';
 import { ImagePreview } from '../components/ImagePreview';
@@ -15,11 +18,25 @@ import { ProgressPanel } from '../components/ProgressPanel';
 import { useImageQueue } from '../hooks/useImageQueue';
 import { usePdfExport } from '../hooks/usePdfExport';
 import { defaultPdfFilename } from '../lib/fileValidation';
-import type { PdfSettings as PdfSettingsType } from '../types';
+import type { PdfSettings as PdfSettingsType, ThemeMode } from '../types';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+const THEME_STORAGE_KEY = 'pic2pdf-theme';
+
+function loadInitialTheme(): ThemeMode {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === 'light' || saved === 'dark' || saved === 'auto') {
+      return saved;
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'auto';
 }
 
 export function App() {
@@ -33,6 +50,8 @@ export function App() {
     moveItem,
     moveUp,
     moveDown,
+    rotateItem,
+    reverseQueue,
     dismissRejectedFiles,
   } = useImageQueue();
 
@@ -52,9 +71,13 @@ export function App() {
     fitToPage: true,
     margin: 'small',
     quality: 'balanced',
+    scanFilter: 'original',
+    imagesPerPage: 1,
+    showPageNumbers: false,
     filename: defaultPdfFilename(),
   }));
 
+  const [theme, setTheme] = useState<ThemeMode>(loadInitialTheme);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -62,6 +85,77 @@ export function App() {
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(
     null
   );
+
+  // Sync theme attribute & browser theme-color meta tag
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // Ignore storage access errors
+    }
+
+    const updateThemeColor = () => {
+      const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+      const effectiveDark = theme === 'dark' || (theme === 'auto' && prefersDark);
+      const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+      if (meta) {
+        meta.content = effectiveDark ? '#0b1120' : '#1e3a8a';
+      }
+    };
+
+    updateThemeColor();
+    const media = window.matchMedia?.('(prefers-color-scheme: dark)');
+    media?.addEventListener?.('change', updateThemeColor);
+    return () => {
+      media?.removeEventListener?.('change', updateThemeColor);
+    };
+  }, [theme]);
+
+  // Receive images shared via Android Web Share Target
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('shared') !== '1' || !('caches' in window)) {
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const cache = await caches.open('pic2pdf-share-temp');
+        const requests = await cache.keys();
+        const sharedFiles: File[] = [];
+
+        for (const req of requests) {
+          const res = await cache.match(req);
+          if (!res) continue;
+          const rawName = res.headers.get('X-Share-Filename');
+          const fileName = rawName
+            ? decodeURIComponent(rawName)
+            : `shared-image-${sharedFiles.length + 1}.jpg`;
+          const blob = await res.blob();
+          sharedFiles.push(
+            new File([blob], fileName, {
+              type: blob.type || 'image/jpeg',
+            })
+          );
+        }
+
+        await caches.delete('pic2pdf-share-temp');
+        if (!cancelled && sharedFiles.length > 0) {
+          addFiles(sharedFiles);
+        }
+      } catch {
+        // Ignore share-target read errors
+      } finally {
+        window.history.replaceState({}, '', '/');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [addFiles]);
 
   useEffect(() => {
     document.title = 'Pic2PDF — Image to PDF Converter';
@@ -119,6 +213,13 @@ export function App() {
     }
   };
 
+  const cycleTheme = () => {
+    setTheme((prev) => (prev === 'auto' ? 'light' : prev === 'light' ? 'dark' : 'auto'));
+  };
+
+  const themeLabel =
+    theme === 'auto' ? 'Theme: Auto' : theme === 'light' ? 'Theme: Light' : 'Theme: Dark';
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -151,6 +252,22 @@ export function App() {
                 <span>Offline</span>
               </span>
             )}
+
+            <button
+              type="button"
+              className="icon-btn topbar__theme-btn"
+              onClick={cycleTheme}
+              aria-label={`${themeLabel}. Tap to switch theme`}
+              title={themeLabel}
+            >
+              {theme === 'dark' ? (
+                <IconMoon className="icon-xs" />
+              ) : theme === 'light' ? (
+                <IconSun className="icon-xs" />
+              ) : (
+                <IconMonitor className="icon-xs" />
+              )}
+            </button>
 
             {installPrompt && (
               <button
@@ -224,10 +341,10 @@ export function App() {
               </p>
             </article>
             <article className="feature-card">
-              <h3>Built for Large Batches</h3>
+              <h3>Scan Filters &amp; Layouts</h3>
               <p>
-                Tested for 100–200+ photos with sequential memory-safe processing, progress
-                tracking, and quality presets.
+                Rotate pages, apply Crisp B&amp;W scan mode, choose 1/2/4-up layouts, and
+                preview estimated PDF size live.
               </p>
             </article>
             <article className="feature-card">
@@ -243,15 +360,19 @@ export function App() {
             <div className="workspace-grid__queue">
               <ImageQueue
                 items={items}
+                scanFilter={settings.scanFilter}
                 disabled={isExporting}
                 onPreview={(idx) => setPreviewIndex(idx)}
                 onMoveUp={moveUp}
                 onMoveDown={moveDown}
                 onMoveTo={moveItem}
+                onRotate={rotateItem}
+                onReverse={reverseQueue}
                 onRemove={removeItem}
                 onClearAll={() => {
                   clearQueue();
                   resetExport();
+                  setSettings((prev) => ({ ...prev, filename: defaultPdfFilename() }));
                 }}
                 onRemoveErrored={removeErroredItems}
               />
@@ -260,7 +381,7 @@ export function App() {
             <div className="workspace-grid__sidebar">
               <PdfSettings
                 settings={settings}
-                imageCount={items.length}
+                items={items}
                 isExporting={isExporting}
                 onChange={setSettings}
                 onCreatePdf={handleCreatePdf}
@@ -288,11 +409,12 @@ export function App() {
         <div className="mobile-action-bar">
           <div className="mobile-action-bar__summary">
             <strong>
-              {items.length} {items.length === 1 ? 'img' : 'imgs'}
+              {Math.ceil(items.length / settings.imagesPerPage)}{' '}
+              {Math.ceil(items.length / settings.imagesPerPage) === 1 ? 'page' : 'pages'}
             </strong>
             <span>
-              {settings.pageSize === 'auto' ? 'Auto' : settings.pageSize.toUpperCase()} ·{' '}
-              {settings.quality}
+              {items.length} imgs ·{' '}
+              {settings.pageSize === 'auto' ? 'Auto' : settings.pageSize.toUpperCase()}
             </span>
           </div>
           <div className="mobile-action-bar__actions">
@@ -319,9 +441,11 @@ export function App() {
       <ImagePreview
         items={items}
         activeIndex={previewIndex}
+        scanFilter={settings.scanFilter}
         disabled={isExporting}
         onClose={() => setPreviewIndex(null)}
         onNavigate={(nextIdx) => setPreviewIndex(nextIdx)}
+        onRotate={rotateItem}
         onRemove={removeItem}
       />
     </div>

@@ -8,6 +8,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: [
+        'share-target-sw.js',
         'icons/icon.svg',
         'icons/icon-192.png',
         'icons/icon-512.png',
@@ -18,9 +19,9 @@ export default defineConfig({
         name: 'Pic2PDF — Private Image to PDF',
         short_name: 'Pic2PDF',
         description:
-          'Combine photos and images into a single PDF directly in your browser. Works offline with zero uploads.',
+          'Combine photos and images into a single PDF directly in your browser. Works offline with zero server uploads.',
         theme_color: '#1e3a8a',
-        background_color: '#f8fafc',
+        background_color: '#f4f7fb',
         display: 'standalone',
         orientation: 'any',
         start_url: '/',
@@ -52,9 +53,23 @@ export default defineConfig({
             purpose: 'any',
           },
         ],
+        share_target: {
+          action: '/share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: {
+            files: [
+              {
+                name: 'images',
+                accept: ['image/jpeg', 'image/png', 'image/webp', 'image/*'],
+              },
+            ],
+          },
+        },
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+        importScripts: ['share-target-sw.js'],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,

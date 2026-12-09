@@ -6,8 +6,14 @@ import {
   formatBytes,
   sanitizePdfFilename,
 } from '../fileValidation';
-import { computePagePlacement, computeScaledDimensions } from '../imageSizing';
+import {
+  computePagePlacement,
+  computeScaledDimensions,
+  estimatePdfByteSize,
+  getRotatedDimensions,
+} from '../imageSizing';
 import { PdfDocumentSession } from '../pdfCore';
+import { applyScanFilterToPixels } from '../scanFilter';
 
 function buildMinimalExifJpeg(orientation: number, littleEndian: boolean): ArrayBuffer {
   const buf = new ArrayBuffer(64);
@@ -129,6 +135,122 @@ describe('imageSizing', () => {
       wasScaled: false,
     });
   });
+
+  it('swaps dimensions on 90 and 270 degree rotations', () => {
+    expect(getRotatedDimensions(1200, 800, 0)).toEqual({ width: 1200, height: 800 });
+    expect(getRotatedDimensions(1200, 800, 90)).toEqual({ width: 800, height: 1200 });
+    expect(getRotatedDimensions(1200, 800, 180)).toEqual({ width: 1200, height: 800 });
+    expect(getRotatedDimensions(1200, 800, 270)).toEqual({ width: 800, height: 1200 });
+  });
+
+  it('places 2-up and 4-up images into non-overlapping slots preserving aspect ratio', () => {
+    const topSlot = computePagePlacement({
+      imageWidth: 1600,
+      imageHeight: 900,
+      pageSize: 'a4',
+      orientation: 'portrait',
+      fitToPage: true,
+      margin: 'small',
+      imagesPerPage: 2,
+      slotIndex: 0,
+      showPageNumbers: true,
+    });
+    const bottomSlot = computePagePlacement({
+      imageWidth: 1600,
+      imageHeight: 900,
+      pageSize: 'a4',
+      orientation: 'portrait',
+      fitToPage: true,
+      margin: 'small',
+      imagesPerPage: 2,
+      slotIndex: 1,
+      showPageNumbers: true,
+    });
+    expect(topSlot.drawY).toBeGreaterThan(bottomSlot.drawY + bottomSlot.drawHeight);
+    expect(topSlot.drawWidth / topSlot.drawHeight).toBeCloseTo(16 / 9, 3);
+    expect(bottomSlot.drawY).toBeGreaterThanOrEqual(36); // clears footer space + margin
+
+    const q0 = computePagePlacement({
+      imageWidth: 1000,
+      imageHeight: 1000,
+      pageSize: 'letter',
+      orientation: 'portrait',
+      fitToPage: true,
+      margin: 'small',
+      imagesPerPage: 4,
+      slotIndex: 0,
+    });
+    const q1 = computePagePlacement({
+      imageWidth: 1000,
+      imageHeight: 1000,
+      pageSize: 'letter',
+      orientation: 'portrait',
+      fitToPage: true,
+      margin: 'small',
+      imagesPerPage: 4,
+      slotIndex: 1,
+    });
+    expect(q1.drawX).toBeGreaterThan(q0.drawX + q0.drawWidth);
+  });
+
+  it('estimates smaller PDF size for B&W and smaller quality presets', () => {
+    const sampleItem = {
+      id: '1',
+      file: new File([new Uint8Array(1000)], 'photo.jpg', { type: 'image/jpeg' }),
+      name: 'photo.jpg',
+      sizeBytes: 3_000_000,
+      mimeType: 'image/jpeg',
+      thumbnailUrl: null,
+      thumbnailStatus: 'ready' as const,
+      width: 4000,
+      height: 3000,
+      exifOrientation: 1,
+      rotation: 0 as const,
+    };
+    const baseSettings = {
+      pageSize: 'a4' as const,
+      orientation: 'auto' as const,
+      fitToPage: true,
+      margin: 'small' as const,
+      quality: 'balanced' as const,
+      scanFilter: 'original' as const,
+      imagesPerPage: 1 as const,
+      showPageNumbers: false,
+      filename: 'out.pdf',
+    };
+    const balancedOrig = estimatePdfByteSize([sampleItem], baseSettings);
+    const balancedBw = estimatePdfByteSize([sampleItem], {
+      ...baseSettings,
+      scanFilter: 'bw',
+    });
+    const smallerOrig = estimatePdfByteSize([sampleItem], {
+      ...baseSettings,
+      quality: 'smaller',
+    });
+
+    expect(balancedBw).toBeLessThan(balancedOrig);
+    expect(smallerOrig).toBeLessThan(balancedOrig);
+  });
+});
+
+describe('scanFilter', () => {
+  it('converts RGBA pixels cleanly for grayscale and Crisp B&W filters', () => {
+    const grayPixels = new Uint8ClampedArray([200, 100, 50, 255, 40, 40, 40, 255]);
+    applyScanFilterToPixels(grayPixels, 2, 1, 'grayscale');
+    expect(grayPixels[0]).toBe(grayPixels[1]);
+    expect(grayPixels[1]).toBe(grayPixels[2]);
+
+    // 2x2 patch: bright paper corners + dark ink pixel
+    const bwPixels = new Uint8ClampedArray([
+      240, 235, 230, 255,
+      245, 240, 235, 255,
+      235, 230, 225, 255,
+      30, 30, 30, 255,
+    ]);
+    applyScanFilterToPixels(bwPixels, 2, 2, 'bw');
+    expect(bwPixels[0]).toBe(255); // bright paper -> white
+    expect(bwPixels[12]).toBeLessThan(40); // dark ink -> dark
+  });
 });
 
 describe('PdfDocumentSession', () => {
@@ -148,6 +270,9 @@ describe('PdfDocumentSession', () => {
         fitToPage: true,
         margin: 'small',
         quality: 'balanced',
+        scanFilter: 'original',
+        imagesPerPage: 1,
+        showPageNumbers: true,
         filename: 'test-output.pdf',
       }
     );
@@ -165,6 +290,9 @@ describe('PdfDocumentSession', () => {
         fitToPage: true,
         margin: 'none',
         quality: 'high',
+        scanFilter: 'original',
+        imagesPerPage: 1,
+        showPageNumbers: true,
         filename: 'test-output.pdf',
       }
     );
@@ -179,5 +307,45 @@ describe('PdfDocumentSession', () => {
     expect(p1.getWidth()).toBeCloseTo(595.28, 1);
     expect(p2.getWidth()).toBeCloseTo(792, 1);
     expect(p2.getHeight()).toBeCloseTo(612, 1);
+  });
+
+  it('packs 2-up images onto a single page when imagesPerPage is 2', async () => {
+    const session = new PdfDocumentSession('two-up.pdf');
+    const settings = {
+      pageSize: 'a4' as const,
+      orientation: 'portrait' as const,
+      fitToPage: true,
+      margin: 'small' as const,
+      quality: 'balanced' as const,
+      scanFilter: 'original' as const,
+      imagesPerPage: 2 as const,
+      showPageNumbers: false,
+      filename: 'two-up.pdf',
+    };
+
+    await session.addEncodedImage(
+      {
+        format: 'png',
+        bytes: ONE_BY_ONE_PNG.buffer.slice(0),
+        width: 1,
+        height: 1,
+        name: 'a.png',
+      },
+      settings
+    );
+    await session.addEncodedImage(
+      {
+        format: 'png',
+        bytes: ONE_BY_ONE_PNG.buffer.slice(0),
+        width: 1,
+        height: 1,
+        name: 'b.png',
+      },
+      settings
+    );
+
+    const pdfBytes = await session.finalize();
+    const loaded = await PDFDocument.load(pdfBytes);
+    expect(loaded.getPageCount()).toBe(1);
   });
 });

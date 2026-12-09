@@ -5,7 +5,7 @@
   "outputDirectory": "dist",
   "headers": [
     {
-      "source": "/sw.js",
+      "source": "/(sw\\.js|share-target-sw\\.js)",
       "headers": [
         {
           "key": "Cache-Control",
@@ -51,7 +51,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!assets/|icons/|sw\\.js|workbox-.*\\.js|manifest\\.webmanifest).*)",
+      "source": "/((?!assets/|icons/|sw\\.js|share-target-sw\\.js|workbox-.*\\.js|manifest\\.webmanifest).*)",
       "destination": "/index.html"
     }
   ]

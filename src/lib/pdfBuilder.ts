@@ -7,6 +7,7 @@ import type {
 import type { WorkerRequest, WorkerResponse } from '../workers/pdf.worker';
 import { sanitizePdfFilename } from './fileValidation';
 import { forceReencodeViaCanvas, prepareImageForPdf } from './imageProcessor';
+import { getRotatedDimensions } from './imageSizing';
 
 export interface BuildPdfOutput {
   blob: Blob;
@@ -251,6 +252,31 @@ export async function buildPdfFromImages({
   };
   signal?.addEventListener('abort', onAbort, { once: true });
 
+  let embeddedCount = 0;
+
+  const resolveMultiUpOrientation = (startIndex: number): 'portrait' | 'landscape' | undefined => {
+    if (settings.imagesPerPage === 1 || settings.orientation !== 'auto') {
+      return undefined;
+    }
+    const groupSlice = items
+      .slice(startIndex, startIndex + settings.imagesPerPage)
+      .filter((it) => it.thumbnailStatus !== 'error');
+    if (groupSlice.length === 0) return 'portrait';
+
+    let wideCount = 0;
+    for (const it of groupSlice) {
+      const dims = getRotatedDimensions(it.width ?? 1000, it.height ?? 1400, it.rotation);
+      if (dims.width > dims.height) wideCount += 1;
+    }
+    const mostlyWide = wideCount >= Math.ceil(groupSlice.length / 2);
+    // 2-up: wide photos stack best on Portrait; tall photos sit side-by-side on Landscape.
+    // 4-up: wide photos fit 2x2 well on Landscape; tall/mixed fit 2x2 well on Portrait.
+    if (settings.imagesPerPage === 2) {
+      return mostlyWide ? 'portrait' : 'landscape';
+    }
+    return mostlyWide ? 'landscape' : 'portrait';
+  };
+
   try {
     for (let index = 0; index < total; index += 1) {
       if (signal?.aborted) {
@@ -274,7 +300,7 @@ export async function buildPdfFromImages({
 
       let encoded: EncodedPdfImage;
       try {
-        encoded = await prepareImageForPdf(item, settings.quality);
+        encoded = await prepareImageForPdf(item, settings.quality, settings.scanFilter);
       } catch (err) {
         if (signal?.aborted) throw new ExportCancelledError();
         skippedFiles.push({
@@ -284,19 +310,33 @@ export async function buildPdfFromImages({
         continue;
       }
 
+      if (embeddedCount % settings.imagesPerPage === 0) {
+        encoded.groupOrientation = resolveMultiUpOrientation(index);
+      }
+
       if (signal?.aborted) {
         throw new ExportCancelledError();
       }
 
       try {
         await client.addImage(encoded, settings);
+        embeddedCount += 1;
       } catch (embedErr) {
         if (signal?.aborted) throw new ExportCancelledError();
 
         // Retry once via canvas re-encode in case raw PNG/JPEG used an unsupported variant
         try {
-          const fallbackEncoded = await forceReencodeViaCanvas(item.file, settings.quality);
+          const fallbackEncoded = await forceReencodeViaCanvas(
+            item.file,
+            settings.quality,
+            item.rotation,
+            settings.scanFilter
+          );
+          if (embeddedCount % settings.imagesPerPage === 0) {
+            fallbackEncoded.groupOrientation = resolveMultiUpOrientation(index);
+          }
           await client.addImage(fallbackEncoded, settings);
+          embeddedCount += 1;
         } catch (retryErr) {
           if (signal?.aborted) throw new ExportCancelledError();
           skippedFiles.push({

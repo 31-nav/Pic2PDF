@@ -6,12 +6,23 @@ export type QualityOption = 'high' | 'balanced' | 'smaller';
 
 export type MarginOption = 'none' | 'small' | 'medium';
 
+export type ScanFilterOption = 'original' | 'grayscale' | 'bw';
+
+export type ImagesPerPageOption = 1 | 2 | 4;
+
+export type ImageRotation = 0 | 90 | 180 | 270;
+
+export type ThemeMode = 'auto' | 'light' | 'dark';
+
 export interface PdfSettings {
   pageSize: PageSizeOption;
   orientation: OrientationOption;
   fitToPage: boolean;
   margin: MarginOption;
   quality: QualityOption;
+  scanFilter: ScanFilterOption;
+  imagesPerPage: ImagesPerPageOption;
+  showPageNumbers: boolean;
   filename: string;
 }
 
@@ -28,6 +39,7 @@ export interface QueuedImage {
   width: number | null;
   height: number | null;
   exifOrientation: number;
+  rotation: ImageRotation;
   errorMessage?: string;
 }
 
@@ -69,4 +81,6 @@ export interface EncodedPdfImage {
   width: number;
   height: number;
   name: string;
+  /** Optional orientation override for multi-up (2-up / 4-up) pages */
+  groupOrientation?: 'portrait' | 'landscape';
 }

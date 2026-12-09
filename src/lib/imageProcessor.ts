@@ -1,7 +1,14 @@
-import type { EncodedPdfImage, QualityOption, QueuedImage } from '../types';
+import type {
+  EncodedPdfImage,
+  ImageRotation,
+  QualityOption,
+  QueuedImage,
+  ScanFilterOption,
+} from '../types';
 import { readExifOrientation } from './exif';
 import { buildDecodeErrorMessage } from './fileValidation';
 import { computeScaledDimensions, QUALITY_PRESETS } from './imageSizing';
+import { applyScanFilterToPixels } from './scanFilter';
 
 export interface DecodedThumbnailResult {
   thumbnailUrl: string;
@@ -77,6 +84,39 @@ function releaseCanvas(canvas: HTMLCanvasElement): void {
   canvas.height = 0;
 }
 
+function drawImageWithRotation(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  unrotatedW: number,
+  unrotatedH: number,
+  rotation: ImageRotation,
+  fillBackground: boolean
+): void {
+  const isQuarterTurn = rotation === 90 || rotation === 270;
+  canvas.width = isQuarterTurn ? unrotatedH : unrotatedW;
+  canvas.height = isQuarterTurn ? unrotatedW : unrotatedH;
+
+  if (fillBackground) {
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  if (rotation === 0) {
+    ctx.drawImage(img, 0, 0, unrotatedW, unrotatedH);
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((rotation * Math.PI) / 180);
+  ctx.drawImage(img, -unrotatedW / 2, -unrotatedH / 2, unrotatedW, unrotatedH);
+  ctx.restore();
+}
+
 /**
  * Generates a lightweight downscaled JPEG thumbnail blob URL and extracts
  * true upright pixel dimensions + EXIF orientation.
@@ -142,24 +182,25 @@ function isDirectPngCandidate(file: File): boolean {
 
 /**
  * Prepares a single queued image for PDF embedding.
- * Uses direct byte pass-through in High quality mode when safe (no resize needed
- * and EXIF orientation === 1), otherwise decodes, respects EXIF orientation,
- * scales to the quality preset's max edge, and releases temporary buffers.
+ * Applies manual rotation, EXIF orientation normalization, optional document scan filter,
+ * and quality preset scaling, while promptly releasing temporary buffers.
  */
 export async function prepareImageForPdf(
   item: QueuedImage,
-  quality: QualityOption
+  quality: QualityOption,
+  scanFilter: ScanFilterOption = 'original'
 ): Promise<EncodedPdfImage> {
   const preset = QUALITY_PRESETS[quality];
   const file = item.file;
-
   const knownW = item.width;
   const knownH = item.height;
   const maxKnownDim = knownW && knownH ? Math.max(knownW, knownH) : null;
 
-  // Fast lossless path for High quality when no resizing or EXIF rotation baking is needed
+  // Fast lossless path for High quality when no resize, rotation, filter, or EXIF baking is needed
   if (
     quality === 'high' &&
+    scanFilter === 'original' &&
+    item.rotation === 0 &&
     knownW &&
     knownH &&
     maxKnownDim !== null &&
@@ -188,32 +229,43 @@ export async function prepareImageForPdf(
     }
   }
 
-  // Canvas decode + orientation normalization + optional downscaling
+  // Canvas decode + rotation + filter + optional downscaling
   const { img, cleanup } = await loadImageElement(file);
   const canvas = document.createElement('canvas');
 
   try {
-    const naturalW = img.naturalWidth;
-    const naturalH = img.naturalHeight;
-    const target = computeScaledDimensions(naturalW, naturalH, preset.maxLongEdge);
+    const target = computeScaledDimensions(
+      img.naturalWidth,
+      img.naturalHeight,
+      preset.maxLongEdge
+    );
 
-    canvas.width = target.width;
-    canvas.height = target.height;
+    const preserveAlpha =
+      quality === 'high' && scanFilter === 'original' && isDirectPngCandidate(file);
 
-    const preserveAlpha = quality === 'high' && isDirectPngCandidate(file);
-    const ctx = canvas.getContext('2d', { alpha: preserveAlpha });
+    const ctx = canvas.getContext('2d', {
+      alpha: preserveAlpha,
+      willReadFrequently: scanFilter !== 'original',
+    });
     if (!ctx) {
       throw new Error('Could not initialize canvas context. The device may be low on memory.');
     }
 
-    if (!preserveAlpha) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, target.width, target.height);
-    }
+    drawImageWithRotation(
+      canvas,
+      ctx,
+      img,
+      target.width,
+      target.height,
+      item.rotation,
+      !preserveAlpha
+    );
 
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, target.width, target.height);
+    if (scanFilter !== 'original') {
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      applyScanFilterToPixels(imageData.data, canvas.width, canvas.height, scanFilter);
+      ctx.putImageData(imageData, 0, 0);
+    }
 
     const outMime = preserveAlpha ? 'image/png' : 'image/jpeg';
     const outBlob = await canvasToBlob(
@@ -226,8 +278,8 @@ export async function prepareImageForPdf(
     return {
       format: preserveAlpha ? 'png' : 'jpeg',
       bytes,
-      width: target.width,
-      height: target.height,
+      width: canvas.width,
+      height: canvas.height,
       name: item.name,
     };
   } finally {
@@ -237,12 +289,14 @@ export async function prepareImageForPdf(
 }
 
 /**
- * Re-encodes an image strictly through canvas as JPEG/PNG in case raw bytes
+ * Re-encodes an image strictly through canvas as JPEG in case raw bytes
  * (such as an unusual 16-bit or interlaced PNG) cannot be embedded directly by pdf-lib.
  */
 export async function forceReencodeViaCanvas(
   file: File,
-  quality: QualityOption
+  quality: QualityOption,
+  rotation: ImageRotation = 0,
+  scanFilter: ScanFilterOption = 'original'
 ): Promise<EncodedPdfImage> {
   const preset = QUALITY_PRESETS[quality];
   const { img, cleanup } = await loadImageElement(file);
@@ -254,26 +308,30 @@ export async function forceReencodeViaCanvas(
       img.naturalHeight,
       preset.maxLongEdge
     );
-    canvas.width = target.width;
-    canvas.height = target.height;
 
-    const ctx = canvas.getContext('2d', { alpha: false });
+    const ctx = canvas.getContext('2d', {
+      alpha: false,
+      willReadFrequently: scanFilter !== 'original',
+    });
     if (!ctx) {
       throw new Error('Could not initialize canvas context.');
     }
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, target.width, target.height);
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, target.width, target.height);
+
+    drawImageWithRotation(canvas, ctx, img, target.width, target.height, rotation, true);
+
+    if (scanFilter !== 'original') {
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      applyScanFilterToPixels(imageData.data, canvas.width, canvas.height, scanFilter);
+      ctx.putImageData(imageData, 0, 0);
+    }
 
     const outBlob = await canvasToBlob(canvas, 'image/jpeg', preset.jpegQuality);
     const bytes = await outBlob.arrayBuffer();
     return {
       format: 'jpeg',
       bytes,
-      width: target.width,
-      height: target.height,
+      width: canvas.width,
+      height: canvas.height,
       name: file.name,
     };
   } finally {

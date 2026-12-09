@@ -1,17 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { formatBytes } from '../lib/fileValidation';
-import type { QueuedImage } from '../types';
-import { IconAlert, IconGrid, IconList, IconTrash } from './Icons';
+import type { QueuedImage, ScanFilterOption } from '../types';
+import { IconAlert, IconGrid, IconList, IconReverse, IconTrash } from './Icons';
 import { ImageQueueItem } from './ImageQueueItem';
 
 interface ImageQueueProps {
   items: QueuedImage[];
+  scanFilter: ScanFilterOption;
   disabled: boolean;
   onPreview: (index: number) => void;
   onMoveUp: (index: number) => void;
   onMoveDown: (index: number) => void;
   onMoveTo: (fromIndex: number, toIndex: number) => void;
+  onRotate: (id: string) => void;
+  onReverse: () => void;
   onRemove: (id: string) => void;
   onClearAll: () => void;
   onRemoveErrored: () => void;
@@ -19,11 +22,14 @@ interface ImageQueueProps {
 
 export function ImageQueue({
   items,
+  scanFilter,
   disabled,
   onPreview,
   onMoveUp,
   onMoveDown,
   onMoveTo,
+  onRotate,
+  onReverse,
   onRemove,
   onClearAll,
   onRemoveErrored,
@@ -147,6 +153,17 @@ export function ImageQueue({
             </button>
           </div>
 
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm"
+            onClick={onReverse}
+            disabled={disabled || items.length <= 1}
+            title="Reverse current page order"
+          >
+            <IconReverse className="icon-xs" />
+            <span>Reverse</span>
+          </button>
+
           {!confirmClear ? (
             <button
               type="button"
@@ -217,6 +234,7 @@ export function ImageQueue({
             index={index}
             total={items.length}
             viewMode={viewMode}
+            scanFilter={scanFilter}
             isDragging={dragState?.fromIndex === index}
             isDropTarget={
               dragState !== null &&
@@ -228,6 +246,7 @@ export function ImageQueue({
             onMoveUp={onMoveUp}
             onMoveDown={onMoveDown}
             onMoveTo={onMoveTo}
+            onRotate={onRotate}
             onRemove={onRemove}
             onDragHandlePointerDown={handleDragHandlePointerDown}
           />

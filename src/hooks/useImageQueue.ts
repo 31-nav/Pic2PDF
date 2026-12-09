@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { classifyIncomingFiles } from '../lib/fileValidation';
 import { generateThumbnailAndMetadata } from '../lib/imageProcessor';
-import type { QueuedImage, RejectedFile } from '../types';
+import type { ImageRotation, QueuedImage, RejectedFile } from '../types';
 
 function createUniqueId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -127,6 +127,7 @@ export function useImageQueue() {
           width: null,
           height: null,
           exifOrientation: 1,
+          rotation: 0,
         };
       });
 
@@ -211,6 +212,20 @@ export function useImageQueue() {
     [moveItem]
   );
 
+  const rotateItem = useCallback((id: string) => {
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const nextRotation = ((item.rotation + 90) % 360) as ImageRotation;
+        return { ...item, rotation: nextRotation };
+      })
+    );
+  }, []);
+
+  const reverseQueue = useCallback(() => {
+    setItems((prev) => (prev.length > 1 ? [...prev].reverse() : prev));
+  }, []);
+
   const dismissRejectedFiles = useCallback(() => {
     setRejectedFiles([]);
   }, []);
@@ -225,6 +240,8 @@ export function useImageQueue() {
     moveItem,
     moveUp,
     moveDown,
+    rotateItem,
+    reverseQueue,
     dismissRejectedFiles,
   };
 }

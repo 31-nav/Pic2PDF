@@ -1,12 +1,14 @@
 import { memo, useState } from 'react';
-import type { FormEvent, PointerEvent } from 'react';
+import type { CSSProperties, FormEvent, PointerEvent } from 'react';
 import { formatBytes } from '../lib/fileValidation';
-import type { QueuedImage } from '../types';
+import { getRotatedDimensions } from '../lib/imageSizing';
+import type { QueuedImage, ScanFilterOption } from '../types';
 import {
   IconAlert,
   IconArrowDown,
   IconArrowUp,
   IconGrip,
+  IconRotateCw,
   IconTrash,
   IconZoom,
 } from './Icons';
@@ -16,6 +18,7 @@ interface ImageQueueItemProps {
   index: number;
   total: number;
   viewMode: 'list' | 'grid';
+  scanFilter: ScanFilterOption;
   isDragging: boolean;
   isDropTarget: boolean;
   disabled: boolean;
@@ -23,8 +26,15 @@ interface ImageQueueItemProps {
   onMoveUp: (index: number) => void;
   onMoveDown: (index: number) => void;
   onMoveTo: (fromIndex: number, toIndex: number) => void;
+  onRotate: (id: string) => void;
   onRemove: (id: string) => void;
   onDragHandlePointerDown: (index: number, event: PointerEvent<HTMLButtonElement>) => void;
+}
+
+export function getFilterCss(scanFilter: ScanFilterOption): string | undefined {
+  if (scanFilter === 'grayscale') return 'grayscale(100%) contrast(1.15)';
+  if (scanFilter === 'bw') return 'grayscale(100%) contrast(2) brightness(1.08)';
+  return undefined;
 }
 
 export const ImageQueueItem = memo(function ImageQueueItem({
@@ -32,6 +42,7 @@ export const ImageQueueItem = memo(function ImageQueueItem({
   index,
   total,
   viewMode,
+  scanFilter,
   isDragging,
   isDropTarget,
   disabled,
@@ -39,6 +50,7 @@ export const ImageQueueItem = memo(function ImageQueueItem({
   onMoveUp,
   onMoveDown,
   onMoveTo,
+  onRotate,
   onRemove,
   onDragHandlePointerDown,
 }: ImageQueueItemProps) {
@@ -63,8 +75,22 @@ export const ImageQueueItem = memo(function ImageQueueItem({
     setIsEditingOrder(false);
   };
 
-  const dimensionsText =
-    item.width && item.height ? `${item.width} × ${item.height}` : 'Reading…';
+  const dims =
+    item.width && item.height
+      ? getRotatedDimensions(item.width, item.height, item.rotation)
+      : null;
+  const dimensionsText = dims ? `${dims.width} × ${dims.height}` : 'Reading…';
+
+  const thumbStyle: CSSProperties = {
+    filter: getFilterCss(scanFilter),
+    transform:
+      item.rotation === 0
+        ? undefined
+        : `rotate(${item.rotation}deg)${
+            item.rotation === 90 || item.rotation === 270 ? ' scale(0.84)' : ''
+          }`,
+    objectFit: item.rotation === 0 ? 'cover' : 'contain',
+  };
 
   return (
     <li
@@ -134,6 +160,7 @@ export const ImageQueueItem = memo(function ImageQueueItem({
               src={item.thumbnailUrl}
               alt={item.name}
               className="queue-item__thumb"
+              style={thumbStyle}
               loading="lazy"
               decoding="async"
             />
@@ -145,6 +172,11 @@ export const ImageQueueItem = memo(function ImageQueueItem({
             <div className="queue-item__thumb-fallback" aria-label="Loading thumbnail">
               <span className="spinner spinner--sm" />
             </div>
+          )}
+          {item.rotation !== 0 && (
+            <span className="queue-item__rot-badge" aria-label={`Rotated ${item.rotation} degrees`}>
+              {item.rotation}°
+            </span>
           )}
           <span className="queue-item__thumb-zoom" aria-hidden="true">
             <IconZoom className="icon-xs" />
@@ -179,12 +211,22 @@ export const ImageQueueItem = memo(function ImageQueueItem({
         <button
           type="button"
           className="icon-btn"
+          onClick={() => onRotate(item.id)}
+          disabled={disabled || item.thumbnailStatus === 'error'}
+          aria-label={`Rotate ${item.name} 90 degrees`}
+          title="Rotate 90°"
+        >
+          <IconRotateCw className="icon-xs" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
           onClick={() => onMoveUp(index)}
           disabled={disabled || index === 0}
           aria-label={`Move ${item.name} up`}
           title="Move up"
         >
-          <IconArrowUp className="icon-sm" />
+          <IconArrowUp className="icon-xs" />
         </button>
         <button
           type="button"
@@ -194,7 +236,7 @@ export const ImageQueueItem = memo(function ImageQueueItem({
           aria-label={`Move ${item.name} down`}
           title="Move down"
         >
-          <IconArrowDown className="icon-sm" />
+          <IconArrowDown className="icon-xs" />
         </button>
         <button
           type="button"
@@ -204,7 +246,7 @@ export const ImageQueueItem = memo(function ImageQueueItem({
           aria-label={`Remove ${item.name}`}
           title="Remove"
         >
-          <IconTrash className="icon-sm" />
+          <IconTrash className="icon-xs" />
         </button>
       </div>
     </li>
