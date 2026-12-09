@@ -85,3 +85,7 @@ Most desktop and Android browsers (and some environments) cannot natively decode
 - **Device Memory Limits**: Very large batches (for example, 200+ uncompressed 12MP–48MP photos on a mobile device with limited RAM) can still reach browser memory limits, especially in **High quality** mode. If this happens, switch to **Balanced** or **Smaller file**, close other open tabs, or split the batch into smaller PDFs.
 - **iOS Safari Downloads & Standalone PWA Mode**: On iPhone and iPad, Safari may open generated `blob:` PDFs or require using the native **Save to Files / Share** sheet rather than saving directly to a Downloads folder. Pic2PDF provides a **Save to Files / Share** action (via the Web Share API when supported) alongside **Download PDF** and **Open in browser**.
 - **Animated Images**: Only the first frame of animated WebP/GIF files is rendered onto the PDF page.
+
+
+
+Designed By Nav With Love
